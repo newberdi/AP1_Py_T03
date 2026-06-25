@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Крестики-нолики</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            background: #1a1a2e;
+            color: #9f9e9e;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        .container {
+            text-align: center;
+            background: #275064;
+            padding: 30px 40px;
+            border-radius: 20px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+        }
+
+        h1 {
+            margin-bottom: 10px;
+            font-size: 28px;
+            color: #00A9A5;
+        }
+
+        .status {
+            height: 30px;
+            font-size: 18px;
+            margin-bottom: 15px;
+            color: #0f3460;
+            font-weight: bold;
+            transition: color 0.3s;
+        }
+        .status.active { color: #89d5bc; }
+        .status.blocked { color: #b35873; }
+        .status.draw { color: #aba8c3; }
+
+        .board {
+            display: grid;
+            grid-template-columns: repeat(3, 100px);
+            grid-template-rows: repeat(3, 100px);
+            gap: 6px;
+            margin: 0 auto 20px;
+        }
+
+        .cell {
+            background: #263b54;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 48px;
+            font-weight: bold;
+            cursor: pointer;
+            user-select: none;
+            transition: background 0.2s, transform 0.1s;
+        }
+        .cell:hover {
+            background: #3c8696;
+        }
+        .cell:active {
+            transform: scale(0.93);
+        }
+        .cell.x { color: #53d769; }
+        .cell.o { color: #e94560; }
+        .cell.disabled { cursor: not-allowed; opacity: 0.7; }
+
+        .btn {
+            background: #347483;
+            color: #89d5bc;
+            border: none;
+            padding: 12px 35px;
+            font-size: 16px;
+            border-radius: 30px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s, transform 0.1s;
+        }
+        .btn:hover { background: #263b54; }
+        .btn:active { transform: scale(0.95); }
+
+        .game-id {
+            margin-top: 15px;
+            font-size: 12px;
+            color: #9b99b3;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Крестики-нолики</h1>
+        <div class="status" id="status">Нажми «Новая игра»</div>
+        <div class="board" id="board"></div>
+        <button class="btn" id="newGameBtn">Новая игра</button>
+        <div class="game-id" id="gameId"></div>
+    </div>
+
+    <script>
+        const EMPTY = 0;
+        const PLAYER = 1;
+        const COMPUTER = -1;
+
+        let gameId = null;
+        let grid = null;
+        let locked = false;
+        let gameOver = false;
+
+        const statusEl = document.getElementById("status");
+        const boardEl = document.getElementById("board");
+        const newGameBtn = document.getElementById("newGameBtn");
+        const gameIdEl = document.getElementById("gameId");
+
+        function renderBoard() {
+            boardEl.innerHTML = "";
+            for (let i = 0; i < 3; i++) {
+                for (let j = 0; j < 3; j++) {
+                    const cell = document.createElement("div");
+                    cell.classList.add("cell");
+                    if (grid[i][j] === PLAYER) {
+                        cell.textContent = "✕";
+                        cell.classList.add("x");
+                    } else if (grid[i][j] === COMPUTER) {
+                        cell.textContent = "◯";
+                        cell.classList.add("o");
+                    }
+                    if (locked || gameOver || grid[i][j] !== EMPTY) {
+                        cell.classList.add("disabled");
+                    } else {
+                        cell.addEventListener("click", () => makeMove(i, j));
+                    }
+                    boardEl.appendChild(cell);
+                }
+            }
+        }
+
+        function setStatus(text, cls) {
+            statusEl.textContent = text;
+            statusEl.className = "status " + (cls || "");
+        }
+
+        async function newGame() {
+            const resp = await fetch("/game", { method: "POST" });
+            const data = await resp.json();
+            gameId = data.id;
+            grid = data.board.grid;
+            locked = false;
+            gameOver = false;
+            gameIdEl.textContent = "Игра: " + gameId;
+            setStatus("Твой ход", "active");
+            renderBoard();
+        }
+
+        async function makeMove(i, j) {
+            if (locked || gameOver) return;
+
+            const newGrid = grid.map(row => [...row]);
+            newGrid[i][j] = PLAYER;
+
+            locked = true;
+            grid = newGrid;
+            renderBoard();
+            setStatus("Компьютер думает...", "");
+
+            const resp = await fetch("/game/" + gameId, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    id: gameId,
+                    board: { grid: newGrid }
+                })
+            });
+
+            const data = await resp.json();
+
+            if (resp.ok) {
+                grid = data.board.grid;
+
+                if (data.winner) {
+                    gameOver = true;
+                    if (data.winner === "player") setStatus("Ты победил!", "active");
+                    else if (data.winner === "computer") setStatus("Компьютер победил!", "blocked");
+                    else setStatus("Ничья!", "draw");
+                } else {
+                    setStatus("Твой ход", "active");
+                }
+                locked = false;
+                renderBoard();
+            } else {
+                setStatus(data.error, "blocked");
+                locked = false;
+                setTimeout(() => {
+                    if (!gameOver) {
+                        locked = false;
+                        setStatus("Твой ход", "active");
+                        renderBoard();
+                    }
+                }, 1500);
+            }
+        }
+
+        newGameBtn.addEventListener("click", newGame);
+        newGame();
+    </script>
+</body>
+</html>
